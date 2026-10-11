@@ -1,0 +1,7 @@
+gasbottles/WS2_gas_bottle_yolo_LOCAL.ipynb
+.venv/
+runs/
+GasCylinder-*/
+video_frames/
+*.mp4
+*.pt
