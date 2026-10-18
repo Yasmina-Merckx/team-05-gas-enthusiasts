@@ -1,23 +1,4 @@
-"""
-Turn one or more CVAT exports into a YOLO training set with an honest train/val split.
 
-Works with both CVAT export formats:
-  - "Ultralytics YOLO Detection 1.0"  (images/..., labels/..., data.yaml)
-  - "YOLO 1.1"                         (obj_train_data/*.jpg + *.txt, obj.names)
-
-Usage (from the repo folder):
-    python prepare_dataset.py datasets/cvat_export
-    python prepare_dataset.py datasets/export_front datasets/export_back --out datasets/primagaz --val 0.2
-
-How the split works (default 70 / 15 / 15):
-  - Frames named <video>_f<frame number>.jpg (made by extract_frames.py) are grouped per video and
-    sorted by time: the first 70% of each video goes to train, the next 15% to val, the last 15% to
-    test. Neighbouring frames of the same bottle therefore never end up in two different splits.
-  - The script prints, per video, the frame number where the test part starts. Everything in the
-    video after that frame is footage the model never trained on: use it as the tracking test clip.
-  - Other images (e.g. the NOK pictures) are split randomly with the same fractions and a fixed seed.
-  - Use --test 0 for only train/val.
-"""
 import argparse
 import random
 import re

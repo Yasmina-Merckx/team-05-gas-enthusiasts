@@ -1,13 +1,3 @@
-"""
-Cut the test part out of each camera video, using test_starts.json written by prepare_dataset.py.
-
-Usage:
-    python cut_test_clips.py "D:\\14__55" datasets\\primagaz\\test_starts.json --out test_clips
-
-By default all cameras are cut from the SAME frame (the latest test start of all cameras), so the
-test clips show the same moment from every angle. That is what the multi-camera ID test needs.
-Use --per-video to cut each video at its own test start instead.
-"""
 import argparse
 import json
 import os

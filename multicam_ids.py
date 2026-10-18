@@ -1,37 +1,4 @@
-"""
-Give every gas bottle ONE global ID across several cameras that film the same inspection spot.
 
-Idea
-----
-All cameras look at the same spot on the conveyor. At any moment, the bottle standing at that spot is
-the same physical bottle in every camera. So we do not need to recognise bottles by their looks
-(they all look alike); we match them by TIME:
-
-  1. Per camera: detect + track bottles (YOLO + ByteTrack).
-  2. Per camera: per frame, pick the "spot bottle" = the largest box (big enough to be at the spot).
-  3. Per camera: cut the timeline into VISITS (one visit = one bottle standing at the spot).
-     Short flickers are dropped; a tracker ID switch on the same bottle is merged back.
-  4. Estimate the time offset between cameras (in case the videos do not start at the same moment)
-     by sliding the visit timelines until they overlap best.
-  5. Visits from different cameras that overlap in time are the same bottle -> one global ID.
-     Global IDs are given in order of arrival, so they increase 1, 2, 3, ...
-  6. Write a CSV (one row per bottle) and a grid video with the global ID on every view.
-
-Usage
------
-    python multicam_ids.py runs\\detect\\primagaz_det_v2\\weights\\best.pt ^
-        test_clips\\14_55_front_cropped_test.mp4 ^
-        test_clips\\14_55_back_left_cropped_test.mp4 ^
-        test_clips\\14_55_back_right_cropped_test.mp4 ^
-        --out multicam_out
-
-Outputs in --out:
-    bottles.csv      one row per global ID: when and in which cameras it was seen
-    visits.csv       one row per camera visit (for debugging)
-    multicam.mp4     grid video with the global IDs (skip with --no-video)
-    crops/ID_007/... with --save-crops N: N crops per bottle per camera, the input for classification
-    crops_index.csv  list of all crops (global_id, camera, frame, path)
-"""
 import argparse
 import csv
 import os
@@ -41,7 +8,6 @@ import cv2
 import numpy as np
 
 
-# --------------------------------------------------------------------------- data
 
 @dataclass
 class Visit:

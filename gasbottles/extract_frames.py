@@ -33,9 +33,6 @@ def extract(video_path, out_dir, per_video, min_diff):
     fps = cap.get(cv2.CAP_PROP_FPS) or 25
     name = os.path.splitext(os.path.basename(video_path))[0]
 
-    # Check 4x more candidate frames than we need, evenly spread over the video.
-    # Save one, then wait at least `spacing` frames before the next one; a candidate that
-    # looks almost the same as the last saved frame is skipped and the next one is tried.
     candidates = np.unique(np.linspace(0, total - 1, min(total, per_video * 4)).astype(int))
     spacing = total / per_video
 
