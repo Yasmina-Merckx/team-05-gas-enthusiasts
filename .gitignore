@@ -5,3 +5,11 @@ GasCylinder-*/
 video_frames/
 *.mp4
 *.pt
+*.mp4
+*.zip
+*.pt
+datasets/
+frames_to_label/
+test_clips/
+multicam_out/
+runs/
