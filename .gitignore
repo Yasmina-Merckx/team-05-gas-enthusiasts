@@ -13,3 +13,10 @@ frames_to_label/
 test_clips/
 multicam_out/
 runs/
+easyocr_models/
+multicam_*/
+match_*.csv
+ocr_*.csv
+cls_scores_test.csv
+ocr_debug/
+*.xlsx
