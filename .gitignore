@@ -20,3 +20,12 @@ ocr_*.csv
 cls_scores_test.csv
 ocr_debug/
 *.xlsx
+CLAUDE.md
+__pycache__/
+decisions_*.csv
+exp_*.csv
+ocr_debug*/
+label_print/
+top_check.jpg
+gasbottles/my_bottles/
+gasbottles/*.jpg
