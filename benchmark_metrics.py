@@ -2,8 +2,10 @@
 WS8 benchmark: apply our push/fill decision to every bottle of a recording and compute the 3 ranking metrics.
 
 Decision per bottle (our full application):
-    PUSH  if the classifier says NOK, or the year is unreadable, or the year is before 2025, or the tare is unreadable
+    PUSH  if the classifier says NOK, or the year is unreadable (only WITHOUT --year-optional),
+          or the year is before 2025, or the tare is unreadable
     FILL  otherwise, with the tare that OCR read
+    run_pipeline.py passes --year-optional, so there an unreadable year alone does NOT push (same rule as decide.py).
     A bottle in the Excel that our tracker never identified cannot be checked, so it counts as PUSH.
 
 Metrics (slides WS8):
@@ -12,7 +14,10 @@ Metrics (slides WS8):
      When the lector wrote '?', the Primagaz tare (Pr_Tare_KG) is used; if both are missing it is listed as unknown.
   2. Push F3 (weight 2): positive class = bottles the operator pushed (Primagaz_status NOK);
      F_beta with beta=3, so recall counts 9x more than precision.
-  3. RMSE tare (weight 1): over the bottles where OCR read a tare, in grams, vs the lector (and vs Primagaz).
+  3. RMSE tare (weight 1): in grams, over the bottles the AI would FILL (WS9 rule), vs the lector's tare
+     (else Primagaz's); also printed for all bottles with a read tare.
+Also printed: how our global IDs and the Excel rows were matched (WS9: explain bottles seen vs ground truth),
+the fill rate, the 'lazy pusher' reference (push everything), and the NOK bottles the AI would fill.
 
 Usage:
     python benchmark_metrics.py --match match_13_44.csv --ocr ocr_v5_13_44.csv \\
@@ -66,6 +71,8 @@ def main():
     ap.add_argument("--no-classifier", action="store_true", help="decide on OCR only")
     ap.add_argument("--year-optional", action="store_true",
                     help="do not push only because the year is unreadable (tare still required)")
+    ap.add_argument("--sweep", action="store_true",
+                    help="also print the metrics for a range of classifier thresholds (only on validation data)")
     ap.add_argument("--name", default="run")
     a = ap.parse_args()
 
@@ -89,77 +96,108 @@ def main():
     d["p_nok"] = d.p_nok.fillna(0.0)
 
     oy, ot = num(d.ocr_year), num(d.ocr_tare)
-    reasons = []
-    for cls_nok, y, t in zip(d.p_nok >= a.threshold, oy, ot):
-        r = []
-        if cls_nok:
-            r.append("classifier NOK")
-        if y != y and not a.year_optional:
-            r.append("year unreadable")
-        elif y == y and y < 2025:
-            r.append("year < 2025")
-        if t != t:
-            r.append("tare unreadable")
-        reasons.append("; ".join(r))
-    d["reason"] = reasons
-    d["ai_push"] = d.reason != ""
     d["op_push"] = d.status.astype(str).str.upper().eq("NOK")
-
-    # tare reference: lector, else Primagaz
     lect, prim = num(d.tarra), num(d.Pr_Tare_KG)
-    ref = lect.fillna(prim)
+    ref = lect.fillna(prim)                                     # tare reference: lector, else Primagaz
     d["tare_ref"] = ref
-    d["tare_err_kg"] = (ot - ref).round(3)                    # avoid 16.7 - 16.2 = 0.50000000001
+    d["tare_err_kg"] = (ot - ref).round(3)                      # avoid 16.7 - 16.2 = 0.50000000001
 
-    # bottles in the Excel that we never identified -> counted as AI push
-    n_missing, missing_op_push = 0, 0
+    # ---- bottle accounting: our IDs vs the Excel (slide WS9: explain the difference) ----
+    n_missing, missing_op_push, notes = 0, 0, []
+    m_all = pd.read_csv(a.match)
+    extra = m_all[m_all.gt_row.isna()].global_id.tolist()
+    if extra:
+        notes.append(f"{len(extra)} of our IDs have no Excel row (partial/spurious tracks): {extra} -> not scored")
     if a.excel:
         g = pd.read_excel(a.excel)
         g = g[g.Primagaz_status.notna()].reset_index(drop=True)
-        g = g[~num(g.get("year")).eq(1900)]                        # placeholder rows after the video
         linked = set(m.gt_row.astype(int))
-        miss = g[~g.index.isin(linked)]
+        unl = g[~g.index.isin(linked)]
+        placeholder = num(unl.get("year")).eq(1900)
+        if placeholder.any():
+            notes.append(f"{int(placeholder.sum())} Excel rows not in the video (placeholders, year 1900), ids "
+                         f"{unl[placeholder]['id'].tolist()} -> not scored")
+        miss = unl[~placeholder]
         n_missing = len(miss)
         missing_op_push = int(miss.Primagaz_status.astype(str).str.upper().eq("NOK").sum())
+        if n_missing:
+            notes.append(f"{n_missing} Excel bottles never identified by us, ids {miss['id'].tolist()} -> counted as PUSH")
+        notes.insert(0, f"Excel bottles: {len(g)} | our global IDs: {len(m_all)} | linked: {len(d)}")
     n_total = len(d) + n_missing
 
-    # 1. dangerous overfills
-    filled = ~d.ai_push
-    danger = filled & (d.tare_err_kg > 0.5)
-    unknown = filled & ref.isna()
+    def score(threshold, use_cls=True):
+        reasons = []
+        for p_nok, y, t in zip(d.p_nok, oy, ot):
+            r = []
+            if use_cls and p_nok >= threshold:
+                r.append("classifier NOK")
+            if y != y and not a.year_optional:
+                r.append("year unreadable")
+            elif y == y and y < 2025:
+                r.append("year < 2025")
+            if t != t:
+                r.append("tare unreadable")
+            reasons.append("; ".join(r))
+        reason = pd.Series(reasons, index=d.index)
+        push = reason != ""
+        filled = ~push
+        danger = filled & (d.tare_err_kg > 0.5)
+        tp = int((push & d.op_push).sum()) + missing_op_push
+        fp = int((push & ~d.op_push).sum()) + (n_missing - missing_op_push)
+        fn = int((~push & d.op_push).sum())
+        prec, rec = tp / max(1, tp + fp), tp / max(1, tp + fn)
+        f3 = 10 * prec * rec / max(1e-9, 9 * prec + rec)
 
-    # 2. push F3
-    tp = int((d.ai_push & d.op_push).sum()) + missing_op_push
-    fp = int((d.ai_push & ~d.op_push).sum()) + (n_missing - missing_op_push)
-    fn = int((~d.ai_push & d.op_push).sum())
-    prec = tp / max(1, tp + fp)
-    rec = tp / max(1, tp + fn)
-    f3 = 10 * prec * rec / max(1e-9, 9 * prec + rec)
+        def rmse(mask, ref_):
+            e = (ot - ref_)[mask & ot.notna() & ref_.notna()] * 1000
+            return (float(np.sqrt(np.mean(e ** 2))) if len(e) else float("nan")), int(len(e))
+        return dict(reason=reason, push=push, filled=filled, danger=danger, tp=tp, fp=fp, fn=fn, prec=prec, rec=rec,
+                    f3=f3, rmse_filled=rmse(filled, ref), rmse_filled_prim=rmse(filled, prim),
+                    rmse_read=rmse(pd.Series(True, index=d.index), ref), unknown=filled & ref.isna())
 
-    # 3. RMSE tare (grams), over bottles where OCR read a tare
-    def rmse(ref_):
-        e = (ot - ref_)[ot.notna() & ref_.notna()] * 1000
-        return (float(np.sqrt(np.mean(e ** 2))) if len(e) else float("nan")), len(e)
-    r_lect, n_lect = rmse(lect)
-    r_prim, n_prim = rmse(prim)
+    r = score(a.threshold, not a.no_classifier)
+    n_op = int(d.op_push.sum()) + missing_op_push
+    lazy_prec = n_op / max(1, n_total)
+    lazy_f3 = 10 * lazy_prec / max(1e-9, 9 * lazy_prec + 1)
 
-    print(f"\n===== WS8 benchmark: {a.name} =====")
-    print(f"Bottles presented: {n_total}  (identified + linked: {len(d)}, not identified: {n_missing} -> pushed)")
-    print(f"AI decision: fill {int(filled.sum())}, push {int(d.ai_push.sum()) + n_missing} | operator pushed "
-          f"{int(d.op_push.sum()) + missing_op_push}")
-    print(f"\n1. Dangerously overfilled bottles: {int(danger.sum())}  ({danger.sum() / max(1, n_total):.1%} of "
-          f"{n_total})   [filled with unknown reference tare: {int(unknown.sum())}]")
-    print(f"2. Push F3: {f3:.3f}   (precision {prec:.2f} = {tp}/{tp + fp}, recall {rec:.2f} = {tp}/{tp + fn})")
-    print(f"3. RMSE tare: {r_lect:.0f} g vs lector (n={n_lect}),  {r_prim:.0f} g vs Primagaz (n={n_prim})")
+    print(f"\n===== Benchmark: {a.name} =====")
+    for n in notes:
+        print("  " + n)
+    print(f"Bottles scored: {n_total} | AI fills {int(r['filled'].sum())} ({r['filled'].sum() / max(1, n_total):.0%}), "
+          f"pushes {int(r['push'].sum()) + n_missing} | operator pushed {n_op}")
+    print(f"\n1. Dangerously overfilled bottles (> 0.5 kg): {int(r['danger'].sum())}  "
+          f"({r['danger'].sum() / max(1, n_total):.1%} of {n_total})   [filled with unknown reference tare: "
+          f"{int(r['unknown'].sum())}]")
+    print(f"2. Push F3: {r['f3']:.3f}   (precision {r['prec']:.2f} = {r['tp']}/{r['tp'] + r['fp']}, recall "
+          f"{r['rec']:.2f} = {r['tp']}/{r['tp'] + r['fn']})   | lazy pusher (push all): F3 {lazy_f3:.3f}")
+    rf, nf = r["rmse_filled"]
+    rp, npf = r["rmse_filled_prim"]
+    ra, na = r["rmse_read"]
+    print(f"3. RMSE tare on FILLED bottles: {rf:.0f} g (n={nf}, lector/else Primagaz), {rp:.0f} g vs Primagaz "
+          f"(n={npf})   [all bottles with a read tare: {ra:.0f} g, n={na}]")
     print("\nWhy bottles were pushed:")
-    for k, v in d[d.ai_push].reason.str.split("; ").explode().value_counts().items():
+    for k, v in r["reason"][r["push"]].str.split("; ").explode().value_counts().items():
         print(f"   {k:16s} {v}")
-    if danger.any():
+    if r["danger"].any():
         print("\nDangerous fills:")
-        print(d[danger][["global_id", "ocr_tare", "tarra", "Pr_Tare_KG", "tare_err_kg"]].to_string(index=False))
+        print(d[r["danger"]][["global_id", "ocr_tare", "tarra", "Pr_Tare_KG", "tare_err_kg"]].to_string(index=False))
+    missed = d[~r["push"] & d.op_push]
+    if len(missed):
+        print("\nOperator pushed, AI filled (missed NOK):")
+        print(missed[["global_id", "p_nok", "ocr_year", "ocr_tare", "year", "tarra"]].to_string(index=False))
+
+    if a.sweep and not a.no_classifier:
+        print("\nThreshold sweep (classifier P(NOK)); choose on a VALIDATION recording, never on the test set:")
+        print("   threshold | dangerous | F3    | recall | AI pushes | fills | RMSE filled")
+        for t in [0.05, 0.1, 0.15, 0.184, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 1.01]:
+            q = score(t)
+            print(f"   {t:9.3f} | {int(q['danger'].sum()):9d} | {q['f3']:.3f} | {q['rec']:.2f}   | "
+                  f"{int(q['push'].sum()) + n_missing:9d} | {int(q['filled'].sum()):5d} | {q['rmse_filled'][0]:.0f} g")
+
     out = f"decisions_{a.name}.csv"
-    d[["global_id", "gt_id", "status", "p_nok", "ocr_year", "ocr_tare", "year", "tarra", "Pr_Tare_KG",
-       "ai_push", "reason", "tare_err_kg"]].to_csv(out, index=False)
+    d.assign(ai_push=r["push"], reason=r["reason"])[
+        ["global_id", "gt_id", "status", "p_nok", "ocr_year", "ocr_tare", "year", "tarra", "Pr_Tare_KG",
+         "ai_push", "reason", "tare_err_kg"]].to_csv(out, index=False)
     print(f"\nSaved {out}")
 
 

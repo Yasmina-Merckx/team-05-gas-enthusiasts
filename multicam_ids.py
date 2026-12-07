@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from sync_offsets import hybrid_offsets
 
 
 @dataclass
@@ -307,7 +308,7 @@ def save_crops(out_dir, videos, names, visits_per_cam, per_visit, pad):
 
 def run(weights, videos, out_dir, conf=0.4, tracker="bytetrack.yaml", vid_stride=1, min_area=0.05,
         iou_thr=0.3, max_gap_s=0.5, min_len_s=0.5, max_offset_s=5.0, min_overlap=0.3, tile_w=640,
-        make_video=True, track_fn=None, crops_per_visit=0, crop_pad=0.05):
+        make_video=True, track_fn=None, crops_per_visit=0, crop_pad=0.05, sync="stops", refine_s=1.0):
     os.makedirs(out_dir, exist_ok=True)
     track_fn = track_fn or (lambda v: track_camera(weights, v, conf, tracker, vid_stride))
     names = [os.path.splitext(os.path.basename(v))[0] for v in videos]
@@ -328,6 +329,9 @@ def run(weights, videos, out_dir, conf=0.4, tracker="bytetrack.yaml", vid_stride
 
     offsets = [0] + [estimate_offset(visits_per_cam[0], visits_per_cam[c], int(max_offset_s * fps),
                                      max(1, vid_stride)) for c in range(1, len(videos))]
+    if sync != "stops":
+        offsets = hybrid_offsets(videos, visits_per_cam, fps, offsets, max(1, vid_stride),
+                                 refine_s=refine_s, max_offset_s=15.0, mode=sync, names=names)
     for n, o in zip(names, offsets):
         print(f"  offset {n}: {o:+d} frames ({o / fps:+.2f} s)")
 
@@ -366,10 +370,14 @@ def main():
     ap.add_argument("--save-crops", type=int, default=0, metavar="N",
                     help="save N evenly spread crops per bottle per camera for classification (e.g. 10)")
     ap.add_argument("--crop-pad", type=float, default=0.05, help="extra margin around each crop (fraction of box)")
+    ap.add_argument("--sync", choices=["stops", "motion", "hybrid"], default="stops",
+                    help="stops = original visit-overlap method; motion/hybrid use sync_offsets.py")
+    ap.add_argument("--refine", type=float, default=1.0, help="hybrid: stop refinement window (s)")
     a = ap.parse_args()
     run(a.weights, a.videos, a.out, conf=a.conf, vid_stride=a.vid_stride, min_area=a.min_area,
         max_gap_s=a.max_gap, min_len_s=a.min_len, max_offset_s=a.max_offset, min_overlap=a.min_overlap,
-        tile_w=a.tile_width, make_video=not a.no_video, crops_per_visit=a.save_crops, crop_pad=a.crop_pad)
+        tile_w=a.tile_width, make_video=not a.no_video, crops_per_visit=a.save_crops, crop_pad=a.crop_pad,
+        sync=a.sync, refine_s=a.refine)
 
 
 if __name__ == "__main__":

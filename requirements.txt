@@ -1,9 +1,14 @@
-ultralytics>=8.4
-opencv-python
-numpy
-pyyaml
-pandas
-openpyxl
-# GPU users: install PyTorch with CUDA first, e.g.
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
-easyocr
+# Python 3.11. Versions we used (Windows 11, RTX 2070).
+#
+# Install PyTorch FIRST, matching your hardware (not pinned here because the CUDA wheels need their own index):
+#   GPU (CUDA 12.6): pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu126
+#   CPU only:        pip install torch==2.14.1 torchvision==0.29.1
+ultralytics==8.4.175
+easyocr==1.7.2
+opencv-python==5.0.0.93
+numpy==2.3.5
+pandas==3.1.0
+openpyxl==3.1.5
+PyYAML==6.0.2
+# Optional, only for `ocr_read.py --engine paddle` (experimental, not used for our results):
+#   pip install paddleocr==3.7.0 paddlepaddle==3.3.1
